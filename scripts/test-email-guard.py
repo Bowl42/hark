@@ -131,10 +131,10 @@ class GuardTest(unittest.TestCase):
             guard.pre_push("origin", [f"(delete) {zero} refs/heads/topic abc"])
             policy.assert_not_called()
             with patch.object(guard, "trusted_base", return_value="base"):
-                guard.pre_push("origin", [f"local tip refs/heads/topic {zero}",
-                                          "local other refs/heads/next old"])
+                guard.pre_push("origin", [f"local {'a'*40} refs/heads/topic {zero}",
+                                          f"local {'b'*40} refs/heads/next old"])
             self.assertEqual([c.args[1:] for c in check.call_args_list],
-                             [("tip", "base"), ("other", "base")])
+                             [("a"*40, "base", "origin", zero), ("b"*40, "base", "origin", "old")])
 
     def test_trailers(self):
         bad = "blocked@example.invalid"
@@ -236,9 +236,9 @@ class GitCLI(unittest.TestCase):
         (scripts / "check-secrets.py").write_text(scanner)
         for name in (".gitleaks.toml", ".gitleaks-approved", "scripts/privacy.toml"):
             shutil.copy(source.parent / name, self.repo / name)
-        (self.repo / "legacy").write_text(self.word)
+        (self.repo / "legacy").write_text("old")
         self.git("add", ".")
-        self.git("commit", "-qm", "legacy", GIT_AUTHOR_EMAIL=self.bad)
+        self.git("commit", "-qm", "legacy", GIT_AUTHOR_EMAIL="colleague@example.invalid")
         self.base = self.git("rev-parse", "HEAD")
         self.origin = self.home / "origin"
         self.git("clone", "-q", "--bare", ".", self.origin)
@@ -317,6 +317,38 @@ class GitCLI(unittest.TestCase):
         self.git("fetch", "-q", "origin")
         self.git("remote", "set-head", "origin", "-a")
         self.update(self.base)
+
+    def test_other_people_and_mixed_roles(self):
+        colleague = "colleague@example.invalid"
+        external = self.git("commit-tree", "HEAD^{tree}", "-p", self.base, "-m", "clean",
+                            GIT_AUTHOR_EMAIL=colleague, GIT_COMMITTER_EMAIL="robot@example.invalid")
+        self.update(external)
+        for a, c in ((self.bad, colleague), (colleague, self.bad)):
+            mixed = self.git("commit-tree", "HEAD^{tree}", "-p", external, "-m", "clean",
+                             GIT_AUTHOR_EMAIL=a, GIT_COMMITTER_EMAIL=c)
+            self.update(mixed, "unapproved-email")
+        tainted = self.git("commit-tree", "HEAD^{tree}", "-p", self.base, "-m", self.word,
+                           GIT_AUTHOR_EMAIL=colleague, GIT_COMMITTER_EMAIL=colleague)
+        self.update(tainted, "private-word")
+
+    def test_destination_tracking_only(self):
+        bad = self.git("commit-tree", "HEAD^{tree}", "-p", self.base, "-m", "history",
+                       GIT_AUTHOR_EMAIL=self.bad)
+        self.git("update-ref", "refs/remotes/origin/other", bad)
+        self.update(bad)
+        self.update(bad, "unapproved-email", remote="staging")
+        self.update(bad, "unapproved-email", remote="public")
+        self.update(bad, old=bad)
+    def test_empty_destination_content_union(self):
+        self.git("commit", "--allow-empty", "-qm", "clean")
+        tip = self.git("rev-parse", "HEAD")
+        previous = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, previous)
+        actual, union, scans = guard.ranges(tip, self.base, "public", self.zero)
+        self.assertEqual(actual, {tip, self.base})
+        self.assertEqual(union, actual)
+        self.assertEqual(scans, [(tip,)])
 
     def test_tags(self):
         for name, message, error, env in [
