@@ -1,0 +1,27 @@
+# Separate from useDefault so global exclusions never hide privacy findings.
+[[rules]]
+id = "private-ip"
+description = "Private IPv4 address"
+regex = '''(?m)(?:^|[^0-9.])((?:10\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])|172\.(?:1[6-9]|2[0-9]|3[01])|192\.168)(?:\.(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){2})(?:$|[^0-9.]|\.(?:$|[^0-9]))'''
+secretGroup = 1
+
+[[rules]]
+id = "home-path"
+description = "Local user directory"
+regex = '''(?im)(?:^|[^\p{L}\p{N}._~%/\\-])(?:file:///|/mnt/[a-z]/|//?|[a-z]:\\+)((?:users|home)[/\\]+[.]*[\p{L}\p{N}_-][\p{L}\p{N}_.-]*)'''
+secretGroup = 1
+
+[[rules]]
+id = "session-record"
+description = "Conversation message or agent event in an inline JSON record"
+regex = '''(?im)^[^\r\n]*?"(?:(?:role|type)"\s*:\s*"(?:user|assistant|human|user_message|agent_message)"[^\r\n]*?"(?:content|message|text)"\s*:\s*|(?:content|message|text)"\s*:[^\r\n]*?"(?:role|type)"\s*:\s*"(?:user|assistant|human|user_message|agent_message)")[^\r\n]*'''
+
+[[rules]]
+id = "session-transcript"
+description = "Speaker-labelled conversation transcript"
+regex = '''(?im)^[ \t]*(?:[>+-][ \t]*)*(?:\*\*)?(?:user|human|assistant)(?:\*\*)?[:\x{ff1a}](?:\*\*)?[ \t]*[^\r\n]*'''
+
+[[rules]]
+id = "session-envelope"
+description = "Session metadata or a session-linked message in a JSONL log"
+regex = '''(?im)^[ \t]*\[?[ \t]*\{[^\r\n]*?(?:"type"\s*:\s*"session_meta"[^\r\n]*?"payload"\s*:\s*\{[^\r\n]*?"(?:cwd|id)"\s*:|"payload"\s*:\s*\{[^\r\n]*?"(?:cwd|id)"\s*:[^\r\n]*?"type"\s*:\s*"session_meta"|"session_?id"\s*:[^\r\n]*?"(?:parentUuid|role|content)"\s*:|"(?:parentUuid|role|content)"\s*:[^\r\n]*?"session_?id"\s*:)[^\r\n]*'''

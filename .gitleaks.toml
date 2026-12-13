@@ -1,0 +1,3 @@
+# The hook also scans scripts/privacy.toml without the default path exclusions.
+[extend]
+useDefault = true
