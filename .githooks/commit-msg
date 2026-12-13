@@ -1,0 +1,2 @@
+#!/bin/sh
+python3 -I scripts/email-guard.py message "$1" || exit 1
