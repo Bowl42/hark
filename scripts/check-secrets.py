@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 
+os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+
 
 def git(*args):
     return subprocess.check_output(["git", *args], text=True, stderr=subprocess.DEVNULL)
@@ -52,8 +54,11 @@ def check_email(revisions):
 
 def policy(path, revisions):
     if revisions:
-        return Path(path).read_bytes()
-    return subprocess.check_output(["git", "show", ":" + path], stderr=subprocess.DEVNULL)
+        tip = revisions.rsplit("..", 1)[-1] or "HEAD"
+        tip = git("rev-parse", "--verify", "--end-of-options", tip + "^{commit}").strip()
+    else:
+        tip = ""
+    return subprocess.check_output(["git", "show", tip + ":" + path], stderr=subprocess.DEVNULL)
 
 
 def changes(revisions):
