@@ -1,6 +1,7 @@
 """Local policy shared by Git hooks and the read-only publication check."""
 from functools import lru_cache
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -47,6 +48,22 @@ class Policy:
                         reject(name, n, "invalid-digest")
                     target.add(value)
 
+        self.known = self.denied | {scanner["APPROVED_EMAIL_SHA256"]}
+        self.local_pairs = set()
+        try:
+            table = json.loads((CONFIG / "identities.json").read_text())
+        except FileNotFoundError:
+            return
+        self.known.update(table.get("other_self_email_sha256", []))
+        for account, pairs in table["accounts"].items():
+            for pair in pairs:
+                digest = pair["email_sha256"]
+                self.known.add(digest)
+                if account == table["default"]:
+                    self.local_pairs.add((pair["name"], digest))
+        if not self.local_pairs:
+            reject("identity", 1, "invalid-table")
+
     def check(self, path, number, text):
         folded = text.casefold()
         if any(word in folded for word in self.words):
@@ -74,7 +91,7 @@ class Policy:
                 or digest != scanner["APPROVED_EMAIL_SHA256"]):
             reject(role, number, "unapproved-email")
 
-    def identity(self, role, value, *, effective=False):
+    def identity(self, role, value, *, effective=False, check_role=True):
         match = re.fullmatch(r"(.*) <([^<>]+)> -?\d+ ([+-]\d{4})", value)
         if not match:
             reject(role, 1, "invalid-identity")
@@ -83,7 +100,11 @@ class Policy:
             self.check(role, 1, name)
         else:
             self.check_domain(role, 1, name)
-        self.email(role, 1, address)
+        digest = hashlib.sha256(address.lower().encode()).hexdigest()
+        if effective or (check_role and digest in self.known):
+            self.email(role, 1, address)
+            if self.local_pairs and (name, digest) not in self.local_pairs:
+                reject(role, 1, "unapproved-email")
         if zone != "+0000":
             suggest_utc()
 
@@ -91,14 +112,14 @@ class Policy:
         for role in ("AUTHOR", "COMMITTER"):
             self.identity(role, git("var", "GIT_" + role + "_IDENT").rstrip("\n"), effective=True)
 
-    def commit(self, oid):
+    def commit(self, oid, check_role=True):
         headers, message = git("cat-file", "commit", oid).split("\n\n", 1)
         for role in ("author", "committer"):
             values = [line[len(role)+1:] for line in headers.splitlines()
                       if line.startswith(role + " ")]
             if len(values) != 1:
                 reject(role, 1, "invalid-identity")
-            self.identity(role, values[0])
+            self.identity(role, values[0], check_role=check_role)
         self.message(message)
         self.additions(["diff-tree", "--root", "--no-commit-id", "-r",
                         "--diff-merges=first-parent", oid])
@@ -204,28 +225,58 @@ def peel(policy, tip):
     reject("tag", 1, "invalid-target")
 
 
-def check_range(policy, tip, base):
+def ranges(tip, base, remote, old):
+    # Only a named destination can supply tracking exclusions. A raw URL
+    # or an empty destination gets the complete reachable history.
+    content = (base + ".." + tip,)
+    if old is None:
+        actual = content
+    elif old.strip("0"):
+        if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", old):
+            reject("history", 1, "invalid-old")
+        previous = git("rev-parse", "--verify", old + "^{commit}").strip()
+        actual = (previous + ".." + tip,)
+    else:
+        exclude = set()
+        if remote in git("remote").splitlines():
+            prefix = "refs/remotes/" + remote + "/"
+            for line in git("for-each-ref", "--format=%(refname) %(objectname)", prefix).splitlines():
+                ref, oid = line.split()
+                if ref.startswith(prefix):
+                    exclude.add("^" + oid)
+        actual = (tip, *sorted(exclude))
+    outgoing = set(git("rev-list", *actual).splitlines())
+    default = set(git("rev-list", *content).splitlines())
+    scans = [content] if default else []
+    if outgoing - default:
+        scans = [actual] if default <= outgoing else [content, actual]
+    return outgoing, default | outgoing, scans
+
+
+def check_range(policy, tip, base, remote=None, old=None):
     if git("rev-parse", "--is-shallow-repository").strip() != "false":
         reject("history", 1, "shallow-repository")
-    revisions = base + ".." + peel(policy, tip)
-    for oid in git("rev-list", revisions).splitlines():
-        policy.commit(oid)
-    if scanner["scan"](revisions):
-        raise SystemExit(1)
+    outgoing, commits, scans = ranges(peel(policy, tip), base, remote, old)
+    for oid in sorted(commits):
+        policy.commit(oid, check_role=oid in outgoing)
+    for revisions in scans:
+        if scanner["scan"](revisions):
+            raise SystemExit(1)
 
 
 def pre_push(remote, updates):
     base = None
     for line in updates:
-        _, tip, ref, _ = line.split()
+        _, tip, ref, old = line.split()
+        if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", tip):
+            reject("history", 1, "invalid-tip")
         if not tip.strip("0"):
             continue
         if base is None:
             base = trusted_base()
         policy = Policy()
-        policy.effective()
         policy.check_domain("[ref]", 1, ref)
-        check_range(policy, tip, base)
+        check_range(policy, tip, base, remote, old)
 
 
 def local_staging():
@@ -291,5 +342,5 @@ def main(args):
 if __name__ == "__main__":
     try:
         main(sys.argv[1:])
-    except (ValueError, OSError, subprocess.CalledProcessError, KeyError, RecursionError):
+    except (ValueError, OSError, TypeError, AttributeError, subprocess.CalledProcessError, KeyError, RecursionError):
         reject("guard", 1, "scan-failed")

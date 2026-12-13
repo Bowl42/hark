@@ -1,6 +1,6 @@
 # Secret scan
 
-Run scripts/setup.sh from the checkout to enable the hooks. Install Python 3
+Run scripts/setup.sh to request hook registration. Install Python 3
 and Gitleaks 8.30.1. The hook checks the index and local Git email. CI warns
 about unapproved email addresses and rejects unapproved content.
 
@@ -24,11 +24,14 @@ Malformed entries stop the commit. CI never reads the file.
 
 ## Local publication checks
 
-Both effective Git identities must use the approved Gmail address.
+Both effective Git identities must use the approved Gmail address at commit time.
 Non-UTC dates produce at most one reminder per invocation on standard error.
 They do not block a commit or push. Set TZ=UTC for future commits if desired.
-The commit message hook checks the proposed message. Push checks repeat
-the policy for every outgoing commit, including intermediate changes.
+The commit message hook checks the proposed message. Push checks each personal role against the local identity table.
+Other contributors and bots need no registration. Content checks apply to
+everyone, including intermediate commits. Existing refs use old..tip for
+identity. New refs exclude only the destination tracking history. Content
+covers the union of that range and the default branch range.
 
 Optional local files next to internal-domain.sha256 are denied-email.sha256
 (one lowercase SHA-256 per lowercased address) and two case-insensitive lists.
@@ -44,12 +47,11 @@ Existing lines on main, deleted lines and unchanged context do not trigger
 these lists. Full-tree scans do not use either list. Identity and domain
 checks run independently.
 
-Fetch origin and run git remote set-head origin -a before publishing. All destinations use the same local
-origin/HEAD default branch baseline, even when the destination is empty or an existing
-branch is force-updated. A missing baseline or an out-of-date local copy
+Fetch origin and run git remote set-head origin -a before publishing. Content checks also use the local
+origin/HEAD default branch baseline, including empty and rewritten branches. A missing baseline or an out-of-date local copy
 blocks publication. Deleting a branch introduces no new commits.
 Revision scans read policy files from the tip. Annotated tags are inspected
-at every level. Taggers follow the same identity rules as authors
+at every level. Known personal taggers follow the same identity rules as authors
 and committers. Co-Authored-By and Signed-off-by accept external addresses,
 including bots. Only exact lowercased address hashes in denied-email.sha256
 block trailer addresses. Message text still goes through the content checks.

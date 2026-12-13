@@ -52,9 +52,13 @@ def check_email(revisions):
             break
 
 
+def rev_args(revisions):
+    return revisions if isinstance(revisions, tuple) else (revisions,)
+
+
 def policy(path, revisions):
     if revisions:
-        tip = revisions.rsplit("..", 1)[-1] or "HEAD"
+        tip = rev_args(revisions)[0].rsplit("..", 1)[-1] or "HEAD"
         tip = git("rev-parse", "--verify", "--end-of-options", tip + "^{commit}").strip()
     else:
         tip = ""
@@ -62,7 +66,7 @@ def policy(path, revisions):
 
 
 def changes(revisions):
-    args = (["log", "--format=", "--full-history", "--diff-merges=first-parent", revisions]
+    args = (["log", "--format=", "--full-history", "--diff-merges=first-parent", *rev_args(revisions)]
             if revisions else ["diff", "--cached"])
     raw = subprocess.check_output(
         ["git", *args, "--raw", "--no-abbrev", "--no-renames", "--diff-filter=ACMT", "-z"],
@@ -159,7 +163,8 @@ def gitleaks(directory, revisions, config):
         "--report-format", "json", "--report-path", "-", "--exit-code", "0",
     ]
     if revisions:
-        args.append(f"--log-opts=--full-history --no-renames --diff-merges=first-parent {revisions}")
+        args.append("--log-opts=--full-history --no-renames --diff-merges=first-parent "
+                    + " ".join(rev_args(revisions)))
     else:
         args.append("--staged")
     result = subprocess.run(args, capture_output=True, cwd=directory, env=env)
@@ -240,11 +245,12 @@ def domain_hits():
 
 
 def scan(revisions):
-    if revisions is not None and (not revisions or not git("rev-list", "-1", revisions)):
+    if revisions is not None and (not revisions or not git("rev-list", "-1", *rev_args(revisions))):
         return 0
     if not shutil.which("gitleaks"):
         sys.exit("Install Gitleaks 8.30.1 on PATH (brew install gitleaks) and retry.")
-    check_email(revisions)
+    if not isinstance(revisions, tuple):
+        check_email(revisions)
     approved = set(policy(".gitleaks-approved", revisions).decode().splitlines())
     failed = False
     if revisions is None:

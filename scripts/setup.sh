@@ -1,8 +1,10 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-global_hooks=$(git config --global --path --get core.hooksPath || :)
-if [ "$global_hooks" != "$HOME/.config/git/hooks" ]; then
-  git config --local core.hooksPath .githooks
+registrar="$HOME/.config/git/hooks/register"
+if [ -x "$registrar" ]; then
+  "$registrar" .githooks
+else
+  echo "Hook registration pending. Contact the maintainer." >&2
 fi
-echo "Hooks enabled. Install Python 3 and Gitleaks 8.30.1 before committing."
+echo "Install Python 3 and Gitleaks 8.30.1 before committing."
