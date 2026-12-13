@@ -1,5 +1,7 @@
 # hark
 
+> All earlier versions are obsolete. Please use v0.1.0 or later.
+
 A real-time speech-to-text gateway. Clients stream audio; hark turns the output of any recognition engine into a live transcript with controlled rewrites and explicit finalization.
 
 ## Features
